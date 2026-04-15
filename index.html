@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Self-Ordering Kiosk</title>
+    <link href="https://fonts.cdnfonts.com/css/speedee" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root { --mcd-red: #DA291C; --mcd-yellow: #FFC72C; --mcd-black: #27251F; }
+        body { 
+            font-family: 'Speedee', 'Segoe UI', Roboto, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji'; 
+            background-color: #f7f7f7; color: var(--mcd-black);
+        }
+        .brand-red { background-color: var(--mcd-red); }
+        .brand-yellow { background-color: var(--mcd-yellow); }
+        .emoji-text { font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol'; line-height: 1.2; }
+        
+        .receipt-paper {
+            background-color: white; padding: 2rem; width: 100%; max-width: 320px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1); position: relative; border: 1px solid #eee;
+        }
+        .receipt-paper::after {
+            content: ""; position: absolute; bottom: -10px; left: 0; right: 0; height: 10px;
+            background: linear-gradient(-45deg, transparent 5px, white 5px), linear-gradient(45deg, transparent 5px, white 5px);
+            background-size: 10px 10px;
+        }
+
+        .item-card { background: white; border-radius: 12px; border: 2px solid #eee; transition: all 0.2s ease; cursor: pointer; }
+        .item-card:hover:not(.item-disabled) { border-color: var(--mcd-yellow); transform: translateY(-2px); }
+        .item-disabled { opacity: 0.25; filter: grayscale(1); cursor: not-allowed; }
+
+        .category-header { 
+            grid-column: 1 / -1; font-weight: 800; text-transform: uppercase; 
+            font-size: 1.1rem; margin: 15px 0 5px 0; color: var(--mcd-red);
+            border-bottom: 2px solid var(--mcd-yellow); display: inline-block;
+        }
+
+        .word-pill { background: white; border: 2px solid #ddd; padding: 8px 16px; border-radius: 50px; font-weight: 700; cursor: grab; }
+        .drop-zone { min-width: 60px; border-bottom: 3px solid var(--mcd-red); display: inline-block; text-align: center; color: var(--mcd-red); font-weight: 800; padding: 0 5px; }
+        .correct-glow { background-color: #f0fff4; border: 3px solid #48bb78 !important; }
+
+        .wheel-box { position: relative; width: 280px; height: 280px; margin: 0 auto; }
+        .wheel-visual {
+            width: 100%; height: 100%; border-radius: 50%; border: 8px solid var(--mcd-black);
+            background: conic-gradient(#DA291C 0deg 60deg, #FFC72C 60deg 120deg, #27251F 120deg 180deg, #DA291C 180deg 240deg, #FFC72C 240deg 300deg, #27251F 300deg 360deg);
+            transition: transform 4s cubic-bezier(0.15, 0, 0.15, 1);
+        }
+        .wheel-label { position: absolute; width: 100%; height: 100%; display: flex; justify-content: center; align-items: flex-start; padding-top: 15px; font-weight: 900; font-size: 2rem; color: white; }
+        .wheel-pointer { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 15px solid transparent; border-right: 15px solid transparent; border-top: 30px solid var(--mcd-black); z-index: 20; }
+    </style>
+</head>
+<body class="h-screen flex items-center justify-center p-4">
+
+    <div id="kioskContainer" class="w-full max-w-6xl h-[90vh] flex flex-col bg-white shadow-2xl rounded-2xl overflow-hidden border border-gray-200">
+        <header class="brand-red p-6 text-white flex justify-between items-center">
+            <div>
+                <h1 class="text-4xl font-black italic tracking-tighter uppercase leading-none">Self-Ordering</h1>
+                <p class="text-xs font-bold text-yellow-300 uppercase tracking-widest mt-1">Grammar & Food Kiosk</p>
+            </div>
+            <div class="flex gap-4">
+                <div class="bg-black/20 p-2 rounded-lg text-center border border-white/20">
+                    <span class="text-[10px] font-bold block uppercase text-white/80">Wallet</span>
+                    <input type="number" id="budgetInput" value="300" step="50" class="bg-transparent w-16 text-center font-black text-xl outline-none" oninput="updateKiosk()">
+                </div>
+                <div class="bg-white p-2 rounded-lg text-center min-w-[100px]">
+                    <span class="text-[10px] font-bold block uppercase text-gray-500">Balance</span>
+                    <div id="balanceDisplayTop" class="text-xl font-black text-red-600">$300</div>
+                </div>
+            </div>
+        </header>
+
+        <main class="flex flex-1 overflow-hidden">
+            <section class="flex-[3] p-6 overflow-y-auto bg-gray-50">
+                <div id="menuGrid" class="grid grid-cols-2 lg:grid-cols-4 gap-4"></div>
+            </section>
+            
+            <aside class="flex-1 bg-white border-l p-6 flex flex-col">
+                <h3 class="text-xl font-black uppercase mb-4 border-b pb-2">Your Tray</h3>
+                <div id="cartList" class="flex-1 overflow-y-auto space-y-2"></div>
+                <div class="mt-4 pt-4 border-t-4 border-double border-gray-200">
+                    <div class="flex justify-between text-2xl font-black mb-4">
+                        <span>Total</span>
+                        <span id="totalDisplay" class="text-red-600">$0</span>
+                    </div>
+                    <button onclick="handleCheckout()" id="payBtn" class="w-full brand-red text-white py-4 rounded-xl font-black uppercase text-xl shadow-lg hover:brightness-105 active:scale-95 transition-all disabled:opacity-50 mb-2">Check Out</button>
+                    <button onclick="resetOrder()" class="w-full brand-yellow text-black py-2 rounded-xl font-black uppercase text-xs hover:brightness-105 transition-all">Reset Order</button>
+                </div>
+            </aside>
+        </main>
+    </div>
+
+    <div id="gameModal" class="fixed inset-0 bg-gray-100 hidden z-40 overflow-hidden">
+        <div class="flex h-full">
+            <div class="w-1/3 bg-gray-200 p-8 flex flex-col items-center border-r border-gray-300">
+                <div class="receipt-paper">
+                    <div class="text-center mb-6 border-b-2 border-dashed border-gray-300 pb-4 uppercase">
+                        <h2 class="text-xl font-black italic">Order Summary</h2>
+                    </div>
+                    <div id="receiptItems" class="space-y-2 mb-6 text-sm font-bold uppercase"></div>
+                    <div class="border-t-2 border-dashed border-gray-300 pt-4">
+                        <div class="flex justify-between font-black text-lg">
+                            <span>CHANGE</span>
+                            <span id="receiptChange">$0</span>
+                        </div>
+                    </div>
+                </div>
+                <button onclick="closeChallenge()" class="mt-8 text-gray-500 font-bold uppercase hover:text-red-600 text-sm">← Change Order</button>
+            </div>
+
+            <div class="w-2/3 p-12 overflow-y-auto flex flex-col items-center bg-white">
+                <h2 class="text-5xl font-black italic text-red-600 mb-2">Grammar Check!</h2>
+                <p class="text-lg font-bold text-gray-500 mb-8 uppercase tracking-widest">Drag the correct words to complete your order</p>
+                <div id="wordBank" class="flex flex-wrap justify-center gap-3 mb-10 bg-gray-100 p-6 rounded-3xl w-full max-w-2xl"></div>
+                <div id="challengeList" class="space-y-4 w-full max-w-2xl mb-12"></div>
+                <div class="flex gap-4">
+                    <button onclick="checkAnswers()" id="checkBtn" class="brand-yellow px-12 py-4 rounded-2xl font-black text-xl uppercase shadow-xl">Verify Answers</button>
+                    <button onclick="openWheelModal()" id="finishBtn" class="hidden bg-green-500 text-white px-12 py-4 rounded-2xl font-black text-xl uppercase animate-bounce">Claim Stamps!</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="wheelModal" class="fixed inset-0 bg-black/95 hidden z-50 flex items-center justify-center">
+        <div class="bg-white p-10 rounded-[40px] text-center max-w-md w-full mx-4">
+            <h2 class="text-3xl font-black italic text-red-600 mb-6 uppercase">Stamp Luck</h2>
+            <div class="wheel-box mb-8">
+                <div class="wheel-pointer"></div>
+                <div id="wheel" class="wheel-visual">
+                    <div class="wheel-label" style="transform: rotate(30deg)">1</div>
+                    <div class="wheel-label" style="transform: rotate(90deg)">2</div>
+                    <div class="wheel-label" style="transform: rotate(150deg)">3</div>
+                    <div class="wheel-label" style="transform: rotate(210deg)">1</div>
+                    <div class="wheel-label" style="transform: rotate(270deg)">2</div>
+                    <div class="wheel-label" style="transform: rotate(330deg)">3</div>
+                </div>
+            </div>
+            <button onclick="spinWheel()" id="spinBtn" class="w-full brand-red text-white py-4 rounded-2xl font-black text-xl uppercase shadow-xl">Spin!</button>
+            <div id="wheelResult" class="hidden flex flex-col items-center">
+                <div id="stampsWonMsg" class="text-6xl font-black text-red-600 mb-2"></div>
+                <p id="congratsMsg" class="text-xl font-bold uppercase mb-6"></p>
+                <button onclick="location.reload()" class="bg-black text-white px-10 py-3 rounded-xl font-bold uppercase">Finish</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const numberToWord = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+        
+        const menuData = {
+            "Main Meals": [
+                { id: 'pizza', name: "pizza", unit: "slice", price: 120, icon: "🍕", type: 1 },
+                { id: 'burger', name: "burger", plural: "burgers", price: 79, icon: "🍔", type: 0 },
+                { id: 'hotdog', name: "hotdog", plural: "hotdogs", price: 50, icon: "🌭", type: 0 },
+                { id: 'taco', name: "taco", plural: "tacos", price: 85, icon: "🌮", type: 0 },
+                { id: 'spaghetti', name: "spaghetti", price: 95, icon: "🍝", type: 1 }
+            ],
+            "Sides & Snacks": [
+                { id: 'fries', name: "fries", price: 45, icon: "🍟", type: 1 },
+                { id: 'sandwich', name: "sandwich", plural: "sandwiches", price: 65, icon: "🥪", type: 0 },
+                { id: 'chicken', name: "fried chicken", price: 110, icon: "🍗", type: 1 },
+                { id: 'soup', name: "soup", price: 40, icon: "🥣", type: 1 }
+            ],
+            "Sweets": [
+                { id: 'cake', name: "cake", unit: "slice", price: 70, icon: "🍰", type: 1 },
+                { id: 'pancake', name: "pancakes", price: 60, icon: "🥞", type: 1 },
+                { id: 'donut', name: "donut", plural: "donuts", price: 40, icon: "🍩", type: 0 }
+            ],
+            "Drinks": [
+                { id: 'soda', name: "soda", price: 35, icon: "🥤", type: 1 },
+                { id: 'coffee', name: "coffee", price: 45, icon: "☕", type: 1 },
+                { id: 'milk', name: "milk", price: 30, icon: "🥛", type: 1 },
+                { id: 'water', name: "water", price: 20, icon: "💧", type: 1 }
+            ]
+        };
+
+        let cart = {}; let isSpinning = false;
+
+        function updateKiosk() {
+            const budget = parseFloat(document.getElementById('budgetInput').value) || 0;
+            let total = 0; const flat = Object.values(menuData).flat();
+            Object.keys(cart).forEach(id => total += flat.find(m => m.id === id).price * cart[id]);
+            const remaining = budget - total;
+            
+            document.getElementById('totalDisplay').innerText = `$${total}`;
+            document.getElementById('balanceDisplayTop').innerText = `$${remaining}`;
+            document.getElementById('payBtn').disabled = total === 0 || total > budget;
+
+            const grid = document.getElementById('menuGrid'); grid.innerHTML = '';
+            for (const [cat, items] of Object.entries(menuData)) {
+                const h = document.createElement('div'); h.className="category-header"; h.innerText=cat; grid.appendChild(h);
+                items.forEach(item => {
+                    const afford = item.price <= remaining;
+                    const d = document.createElement('div');
+                    d.className = `item-card p-3 text-center ${afford ? '' : 'item-disabled'}`;
+                    if(afford) d.onclick = () => { cart[item.id] = (cart[item.id]||0)+1; updateKiosk(); };
+                    d.innerHTML = `<div class="text-3xl mb-1 emoji-text">${item.icon}</div><div class="font-black uppercase text-[10px]">${item.name}</div><div class="text-base font-black text-red-600">$${item.price}</div>`;
+                    grid.appendChild(d);
+                });
+            }
+            const list = document.getElementById('cartList'); list.innerHTML = '';
+            Object.keys(cart).forEach(id => {
+                const item = flat.find(m => m.id === id);
+                const row = document.createElement('div'); row.className = "flex justify-between items-center bg-gray-100 p-2 rounded-lg border-l-4 border-red-600 text-xs font-bold";
+                row.innerHTML = `<span>x${cart[id]} ${item.name}</span><button onclick="delete cart['${id}']; updateKiosk();" class="text-red-600 px-1 font-black">✕</button>`;
+                list.appendChild(row);
+            });
+        }
+
+        function resetOrder() { cart = {}; updateKiosk(); }
+
+        function handleCheckout() {
+            const budget = parseFloat(document.getElementById('budgetInput').value) || 0;
+            const flat = Object.values(menuData).flat();
+            let total = 0;
+            const recList = document.getElementById('receiptItems'); recList.innerHTML = '';
+
+            Object.keys(cart).forEach(id => {
+                const item = flat.find(m => m.id === id);
+                total += (item.price * cart[id]);
+                recList.innerHTML += `<div class="flex justify-between"><span>${item.name}</span><span>x${cart[id]}</span></div>`;
+            });
+
+            document.getElementById('receiptChange').innerText = `$${budget - total}`;
+            document.getElementById('kioskContainer').classList.add('hidden');
+            document.getElementById('gameModal').classList.remove('hidden');
+            initGame();
+        }
+
+        function initGame() {
+            const bankWords = new Set(["a", "an", "some"]);
+            const flat = Object.values(menuData).flat();
+            
+            Object.keys(cart).forEach(id => {
+                const item = flat.find(m => m.id === id);
+                const qty = cart[id];
+                if (qty > 1) {
+                    if (numberToWord[qty]) bankWords.add(numberToWord[qty]);
+                    if (item.unit) { bankWords.add("slice"); bankWords.add("slices"); bankWords.add("of"); }
+                } else if (item.unit) {
+                    bankWords.add("slice"); bankWords.add("of");
+                }
+            });
+
+            const bank = document.getElementById('wordBank'); bank.innerHTML = '';
+            Array.from(bankWords).sort().forEach(w => {
+                const s = document.createElement('span'); s.className="word-pill shadow-sm hover:border-red-600"; s.innerText=w; s.draggable=true;
+                s.ondragstart = (e) => e.dataTransfer.setData("text", w); bank.appendChild(s);
+            });
+
+            const list = document.getElementById('challengeList'); list.innerHTML = '';
+            Object.keys(cart).forEach(id => {
+                const item = flat.find(m => m.id === id);
+                const qty = cart[id];
+                const d = document.createElement('div'); d.className = "bg-white p-4 rounded-xl border-2 flex flex-wrap items-center gap-2 text-xl font-bold shadow-sm";
+                
+                let html = `<span class="emoji-text mr-2">${item.icon}</span> I want `;
+                
+                if (item.unit) { // Handling Pizza/Cake Slices
+                    const det = qty === 1 ? "a" : (numberToWord[qty] || "some");
+                    const unitStr = qty === 1 ? "slice" : "slices";
+                    html += `<div class="drop-zone" data-ans="${det}">...</div> `;
+                    html += `<div class="drop-zone" data-ans="${unitStr}">...</div> `;
+                    html += `<div class="drop-zone" data-ans="of">...</div> ${item.name}.`;
+                } else { // Handling Burgers/Hotdogs/Soda
+                    let correctDet;
+                    if(item.type === 1) correctDet = "some";
+                    else if(qty === 1) correctDet = ['a','e','i','o','u'].includes(item.name[0]) ? "an" : "a";
+                    else correctDet = numberToWord[qty] || "some";
+                    
+                    const display = (qty > 1 && item.type === 0) ? item.plural : item.name;
+                    html += `<div class="drop-zone" data-ans="${correctDet}">...</div> ${display}.`;
+                }
+                
+                d.innerHTML = html;
+                list.appendChild(d);
+            });
+
+            // Set up drop listeners
+            document.querySelectorAll('.drop-zone').forEach(dz => {
+                dz.ondragover = (e) => e.preventDefault();
+                dz.ondrop = (e) => {
+                    const txt = e.dataTransfer.getData("text");
+                    dz.innerText = txt;
+                };
+            });
+        }
+
+        function checkAnswers() {
+            let all = true;
+            document.querySelectorAll('.drop-zone').forEach(z => {
+                if(z.innerText.trim().toLowerCase() === z.dataset.ans.toLowerCase()) { z.parentElement.classList.add('correct-glow'); }
+                else { all = false; }
+            });
+            if(all) { 
+                document.getElementById('checkBtn').classList.add('hidden'); 
+                document.getElementById('finishBtn').classList.remove('hidden'); 
+            }
+        }
+
+        function openWheelModal() { document.getElementById('wheelModal').classList.remove('hidden'); }
+
+        function spinWheel() {
+            if(isSpinning) return; isSpinning = true;
+            const wheel = document.getElementById('wheel');
+            const segmentIndex = Math.floor(Math.random() * 6); 
+            const results = [1, 2, 3, 1, 2, 3];
+            const stopAngle = (segmentIndex * 60) + 30;
+            const totalRotation = (360 * 5) + stopAngle; 
+            wheel.style.transform = `rotate(-${totalRotation}deg)`;
+            setTimeout(() => {
+                isSpinning = false;
+                document.getElementById('spinBtn').classList.add('hidden');
+                document.getElementById('wheelResult').classList.remove('hidden');
+                const win = results[segmentIndex];
+                document.getElementById('stampsWonMsg').innerText = "★".repeat(win);
+                document.getElementById('congratsMsg').innerText = `YOU WON ${win} STAMP${win>1?'S':''}!`;
+            }, 4100);
+        }
+
+        function closeChallenge() {
+            document.getElementById('gameModal').classList.add('hidden');
+            document.getElementById('kioskContainer').classList.remove('hidden');
+        }
+
+        updateKiosk();
+    </script>
+</body>
+</html>
